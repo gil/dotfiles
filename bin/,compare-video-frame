@@ -1,10 +1,21 @@
 #!/usr/bin/env bash
 set -e
 
+resize=false
+args=()
+for arg in "$@"; do
+  case "$arg" in
+    --resize) resize=true ;;
+    *) args+=("$arg") ;;
+  esac
+done
+set -- "${args[@]}"
+
 if [[ $# -lt 2 ]]; then
-  echo "usage: ,compare-video-frame <time> <video> [video...]" >&2
+  echo "usage: ,compare-video-frame [--resize] <time> <video> [video...]" >&2
   echo "Saves and opens a side-by-side image of the frame at <time> in each video." >&2
   echo "The first video is the reference: the others show the frame nearest to its frame." >&2
+  echo "--resize: scale every frame to the largest one, for videos that were resized" >&2
   exit 1
 fi
 
@@ -53,6 +64,7 @@ reference_time=$(awk -v s="$seek" -v o="$reference_offset" 'BEGIN { printf "%.6f
 reference_size=$(ffprobe -v error -show_entries stream=width,height -of csv=s=x:p=0 "$reference_frame" | tr x :)
 
 frames=(-label "$reference_name" "$reference_frame")
+images=("$reference_frame")
 index=0
 for video in "${@:2}"; do
   index=$((index + 1))
@@ -101,7 +113,14 @@ for video in "${@:2}"; do
     label+=$'\n'"WARNING: probably not the same frame (see terminal)"
   fi
   frames+=(-label "$label" "${prefix}$((picked + 1)).png")
+  images+=("${prefix}$((picked + 1)).png")
 done
+
+# Scaling up to the largest keeps every pixel of the bigger frames, so no detail is hidden
+if [[ "$resize" == true ]]; then
+  largest=$(identify -format '%w %h\n' "${images[@]}" | awk '$1 * $2 > best { best = $1 * $2; size = $1 "x" $2 } END { print size }')
+  mogrify -filter Lanczos -resize "$largest" "${images[@]}"
+fi
 
 columns=1
 while ((columns * columns < $#)); do
