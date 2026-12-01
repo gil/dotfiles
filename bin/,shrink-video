@@ -12,6 +12,7 @@ opus_min_gain=5
 keep_4k=false
 assume_yes=false
 force=false
+trash_original=false
 deinterlace_args=()
 tune_args=()
 rest=()
@@ -31,6 +32,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --yes) assume_yes=true ;; # Don't ask before testing and encoding
     --force) force=true ;; # Skip the source codec and bitrate checks
+    --trash) trash_original=true ;; # After encoding, move the original to the Trash and rename the result to the original name (as .mkv)
     --keep-4k) keep_4k=true ;; # Don't downscale above-1080p videos to 1080p
     --deinterlace) deinterlace_args=(--deinterlace) ;; # Always deinterlace, for interlaced files mislabeled as progressive
     --no-deinterlace) deinterlace_args=(--no-deinterlace) ;; # Never deinterlace, even when labeled interlaced
@@ -64,6 +66,12 @@ fi
 input="${rest[0]}"
 if [[ ! -f "$input" ]]; then
   echo "not a file: $input" >&2
+  exit 1
+fi
+
+final_name="${input%.*}.mkv"
+if [[ "$trash_original" == true && "$final_name" != "$input" && -e "$final_name" ]]; then
+  echo "Can't use --trash: $final_name already exists, so the result can't take that name" >&2
   exit 1
 fi
 
@@ -334,6 +342,9 @@ fi
 echo
 echo "Plan: ,convert-video --av1 --crf $crf --$audio_codec ${audio_plan_args[*]} ${video_flags[*]} ${deinterlace_args[*]} ${tune_args[*]}"
 echo "Output: $output"
+if [[ "$trash_original" == true ]]; then
+  echo "        then the original goes to the Trash and the output is renamed to $final_name"
+fi
 confirm "Encode the full file?" || exit 0
 
 "$convert" --av1 --crf "$crf" "--$audio_codec" "${audio_plan_args[@]}" "${video_flags[@]}" "${deinterlace_args[@]}" "${tune_args[@]}" "$input"
@@ -341,4 +352,49 @@ confirm "Encode the full file?" || exit 0
 final_size=$(file_size "$output")
 echo
 echo "Done: $(human_size "$size") -> $(human_size "$final_size") ($(awk -v f="$final_size" -v s="$size" 'BEGIN { printf "%.0f", (1 - f / s) * 100 }')% smaller)"
-echo "Original kept: $input"
+
+if [[ "$trash_original" == false ]]; then
+  echo "Original kept: $input"
+  exit 0
+fi
+
+keep_original() {
+  echo "Not trashing the original: $1" >&2
+  echo "Both kept: $input and $output" >&2
+  exit 1
+}
+
+echo "Checking $output before trashing the original..."
+[[ -s "$output" ]] || keep_original "output is missing or empty"
+output_probe=$(ffprobe -v error -show_format -show_streams -of json "$output") || keep_original "ffprobe can't read the output"
+read -r output_duration output_video output_audio output_subtitles < <(jq -r '[
+  (.format.duration // "0"),
+  ([.streams[] | select(.codec_type == "video")] | length),
+  ([.streams[] | select(.codec_type == "audio")] | length),
+  ([.streams[] | select(.codec_type == "subtitle")] | length)
+] | @tsv' <<<"$output_probe")
+((output_video > 0)) || keep_original "output has no video stream"
+expected_audio=0
+[[ -n "$keep_audio" ]] && expected_audio=$(tr ',' '\n' <<<"$keep_audio" | wc -l | tr -d ' ')
+((output_audio == expected_audio)) || keep_original "output has $output_audio audio track(s), expected $expected_audio"
+((output_subtitles == subtitle_count)) || keep_original "output has $output_subtitles subtitle track(s), expected $subtitle_count"
+if awk -v a="$output_duration" -v b="$duration" 'BEGIN { d = a - b; if (d < 0) d = -d; exit !(d > 2 && d > b * 0.005) }'; then
+  keep_original "output lasts $(human_duration "$output_duration"), original $(human_duration "$duration")"
+fi
+# A cut-off file usually breaks at the end, so decoding the last seconds is a quick health check
+decode_errors=$(ffmpeg -nostdin -hide_banner -v error -sseof -10 -i "$output" -f null - 2>&1)
+[[ -z "$decode_errors" ]] || keep_original "errors decoding the end of the output: $(head -3 <<<"$decode_errors")"
+
+# trash has no "--", so a name starting with "-" needs a path prefix
+trash_path=$input
+[[ "$trash_path" == */* ]] || trash_path="./$trash_path"
+trash "$trash_path" || keep_original "trash failed"
+if [[ -e "$input" ]]; then
+  keep_original "the original is still there after trash"
+fi
+mv -n -- "$output" "$final_name"
+if [[ -e "$output" || ! -e "$final_name" ]]; then
+  echo "Original is in the Trash, but renaming failed: the result is still at $output" >&2
+  exit 1
+fi
+echo "Original moved to the Trash, result renamed to: $final_name"
