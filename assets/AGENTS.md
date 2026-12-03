@@ -12,11 +12,16 @@ alwaysApply: true
 
 # Tooling
 
-- ALWAYS use `pnpm` with Corepack when creating a new JavaScript or TypeScript project. NEVER use npm or yarn.
-- ALWAYS use `tsdown` instead of `tsup`.
-- ALWAYS use `uv` on new Python projects.
-- Prefer `glab` CLI for GitLab and `gh` for GitHub, instead of MCPs.
-- If any tool would help you perform your task more easily, stop and tell me how you'd install it, offering to do it for me in case I approve.
+Prefer these tools on new projects. In existing projects, follow what the project already uses.
+
+- JavaScript: `node` via `fnm`, `pnpm` with Corepack (never `npm` or `yarn`), `tsdown` (not `tsup`), `vite`, `vitest`, `eslint`
+- TypeScript: Prefer TypeScript over JavaScript
+- Python: `uv`, `pytest`, `ruff`
+- GitHub/GitLab: `gh` / `glab`
+- Shell search: `rg`, not `grep`
+
+If a tool would make the task easier, stop and offer to install it. Include the install steps in case I want to do it myself.
+Exception: you may install Playwright browsers (e.g. `pnpm exec playwright install chromium`) without asking. Leave them installed.
 
 # Environment Setup
 
@@ -42,3 +47,13 @@ alwaysApply: true
 - DO NOT add mocks unless a test specifically requires them.
 - After writing tests, ALWAYS audit and remove every unnecessary mock.
 - After completing ANY change, ALWAYS fix all linting errors and run tests on every changed file.
+
+# Cryptography (NSA advisory, Dec 2026)
+
+Treat 256-bit elliptic curves as broken. Apply these rules to all new code, configs, and reviews. Flag existing uses when you see them.
+
+- NEVER use P-256, X25519, Ed25519, or any other 256-bit curve on its own.
+- Key exchange: use hybrid ML-KEM (`X25519MLKEM768` for TLS).
+- Signatures: use ML-DSA. If not possible (e.g. PKI roots), use RSA 3072 or P-384. RSA 2048 only for legacy.
+- RSA and P-384 are stopgaps, not final choices.
+- SSH: OpenSSH >= 10.6, keys `ssh-mldsa44-ed25519`.
