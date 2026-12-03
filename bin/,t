@@ -38,7 +38,8 @@ else
             sed "s,^$HOME/,,;" | \
            sort | \
             uniq | \
-            fzf
+            fzf --header 'alt-enter: create typed folder' \
+                --bind 'enter:accept-or-print-query,alt-enter:print-query'
     )
 
     FZF_RC=$?
@@ -49,6 +50,11 @@ else
         else
             exit $FZF_RC
         fi
+    fi
+
+    if [ ! -d "$HOME/$DIR" ]; then
+        [[ "$DIR" == */* ]] || DIR=$(realpath "$TM_ROOT" | sed "s,^$HOME/,,;")/$DIR
+        mkdir -p "$HOME/$DIR" || err "could not create: $HOME/$DIR"
     fi
 fi
 
