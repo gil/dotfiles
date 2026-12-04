@@ -25,7 +25,17 @@ trap 'kill $sudoKeepAlivePid 2>/dev/null' EXIT
 
 if confirm "Empty the Trash? This permanently deletes everything in it."; then
   echo "Emptying the Trash..."
-  osascript -e 'tell application "Finder" to empty the trash'
+  # Finder shows its own confirm dialog, which fails with error -128 when not clicked
+  osascript <<'EOF'
+tell application "Finder"
+  set previousWarning to warns before emptying of trash
+  set warns before emptying of trash to false
+  try
+    empty the trash
+  end try
+  set warns before emptying of trash to previousWarning
+end tell
+EOF
 fi
 
 echo "Cleaning System Log Files..."
@@ -108,17 +118,38 @@ done
 echo "Removing old Claude Code versions..."
 rm -rf ~/.local/share/claude/versions/*(om[2,-1]) &>/dev/null
 
+echo "Cleaning npx and Corepack caches..."
+rm -rf ~/.npm/_npx ~/.cache/node/corepack &>/dev/null
+
+echo "Cleaning logs older than 7 days..."
+find ~/Library/Logs -type f -mtime +7 -delete &>/dev/null
+sudo find /private/var/log -type f \( -name '*.log' -o -name '*.gz' -o -name '*.asl' \) -mtime +7 -delete &>/dev/null
+sudo find /private/var/db/diagnostics -type f -mtime +7 -delete &>/dev/null
+
+electronApps=(Claude BeeperTexts obsidian IPTVnator "Docker Desktop")
+if confirm "Clear Electron caches for ${electronApps[*]}? Quit those apps first."; then
+  for app in $electronApps; do
+    rm -rf ~/Library/Application\ Support/$app/{Cache,"Code Cache",GPUCache,DawnGraphiteCache,DawnWebGPUCache} &>/dev/null
+  done
+fi
+
+installers=(~/Downloads/**/*.(dmg|pkg|mpkg|iso|xip)(N.))
+if (( $#installers )); then
+  du -ch $installers | sort -rh | head -15
+  confirm "Move these installers to the Trash?" && mv $installers ~/.Trash/
+fi
+
 echo "Cleaning system cache..."
-rm -rf ~/Library/Caches/* &>/dev/null
-sudo rm -rf /Library/Caches/* &>/dev/null
+setopt extendedglob
+# Homebrew's api/ feeds zsh completion; the Apple ones hold Home, Family Sharing and sandbox state, not cache
+rm -rf ~/Library/Caches/^(Homebrew|FamilyCircle|ms-playwright*|com.apple.(homed|HomeKit|containermanagerd|ap.adprivacyd|finder)) &>/dev/null
+sudo find /Library/Caches -type f \( -name '*.cache' -o -name '*.tmp' -o -name '*.log' \) -mtime +7 -delete &>/dev/null
 
 echo "Thinning Time Machine local snapshots..."
 sudo tmutil thinlocalsnapshots / 999999999999 4 &>/dev/null
 
 echo "Checking if Docker is running..."
-docker info &>/dev/null
-
-if [ $? -eq 0 ]; then
+if timeout -k 2 10 docker info &>/dev/null; then
     docker system prune -a
     docker builder prune -f
 
@@ -143,8 +174,13 @@ if [ -d "$claudeVmBundles" ] && confirm "Remove Claude app VM bundles ($(du -sh 
   rm -rf "$claudeVmBundles"
 fi
 
-echo "Searching for old node_modules that can be deleted..."
-npx npkill --directory ~/dev
+echo "Searching for old build folders that can be deleted..."
+# kondo stops at the first project it finds, so nested ones (like a Tauri app's src-tauri) must be passed directly
+projectMarkers=(Cargo.toml package.json pyproject.toml setup.py requirements.txt CMakeLists.txt build.gradle build.gradle.kts settings.gradle pom.xml build.sbt stack.yaml Package.swift composer.json pubspec.yaml mix.exs '*.csproj' '*.uproject')
+markerArgs=()
+for marker in $projectMarkers; do markerArgs+=(-o -name $marker); done
+projectFiles=(${(f)"$(find ~/dev \( -name node_modules -o -name target -o -name .venv -o -name venv -o -name .git -o -name build -o -name dist \) -prune -o -type f \( ${markerArgs[2,-1]} \) -print 2>/dev/null)"})
+kondo ${(u)projectFiles:h}
 
 echo "Running periodic jobs..."
 sudo periodic daily weekly monthly
