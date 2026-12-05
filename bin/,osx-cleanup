@@ -83,7 +83,7 @@ echo "Cleaning NPM cache..."
 npm cache clean --force &>/dev/null
 
 echo "Cleaning Yarn cache..."
-yarn cache clean &>/dev/null
+yarn cache clean --mirror &>/dev/null
 
 echo "Cleaning pnpm store..."
 pnpm store prune &>/dev/null
