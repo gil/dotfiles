@@ -10,6 +10,13 @@ usage() {
 sort_args=()
 extra_args=()
 rest=()
+archive="yt-dlp-archive.log"
+mode_args=(
+  --all-subs
+  --embed-subs
+  --format "bestvideo+bestaudio/best"
+  --output "%(title).130s [%(height)s] (%(uploader_id)s - %(id)s).%(ext)s"
+)
 
 for arg in "$@"; do
   case "$arg" in
@@ -21,6 +28,14 @@ for arg in "$@"; do
     --compat) # Prefer H.264 and M4A, merge into MP4 for wide device support
       sort_args+=(-S "vcodec:h264,res,fps,acodec:m4a")
       extra_args+=(--merge-output-format mp4)
+      ;;
+    --audio) # Save only the audio, keeping its original codec (no re-encode)
+      archive="yt-dlp-archive-audio.log"
+      mode_args=(
+        --format "bestaudio/best"
+        --extract-audio
+        --output "%(title).130s (%(uploader_id)s - %(id)s).%(ext)s"
+      )
       ;;
     --unsafe) extra_args+=(--compat-options allow-unsafe-ext --no-check-certificate) ;; # Allow unsafe extensions and skip certificate checks
     *) rest+=("$arg") ;;
@@ -42,14 +57,11 @@ if [[ "$(cat "$stamp" 2>/dev/null)" != "$(date +%F)" ]]; then
 fi
 
 yt-dlp \
-  --download-archive "yt-dlp-archive.log" \
+  --download-archive "$archive" \
   --ignore-errors \
   --add-metadata \
-  --all-subs \
-  --embed-subs \
   --embed-thumbnail \
-  --format "bestvideo+bestaudio/best" \
-  --output "%(title).130s [%(height)s] (%(uploader_id)s - %(id)s).%(ext)s" \
+  "${mode_args[@]}" \
   --extractor-args "generic:impersonate" \
   "${sort_args[@]}" \
   "${extra_args[@]}" \
