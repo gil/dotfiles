@@ -1,0 +1,390 @@
+#!/usr/bin/env -S python3 -I
+"""Upgrade Homebrew packages only once their newest version is old enough."""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from itertools import pairwise
+
+# These release more often than the default cooldown, so they would never get upgraded.
+COOLDOWN_DAYS_OVERRIDES = {"vim": 2}
+
+OFFICIAL_TAP_REPOS = {
+    "homebrew/core": "Homebrew/homebrew-core",
+    "homebrew/cask": "Homebrew/homebrew-cask",
+}
+
+@dataclass
+class Package:
+    name: str
+    kind: str
+    installed: str
+    latest: str
+    tap: str | None
+    source_path: str | None
+    cooldown_days: int = 7
+    released: datetime | None = None
+    recent_releases: list[datetime] = field(default_factory=list)
+    blocked_by: list[str] = field(default_factory=list)
+
+    @property
+    def short_name(self) -> str:
+        return self.name.split("/")[-1]
+
+    def age_days(self, now: datetime) -> int:
+        return (now - self.released).days
+
+    def in_cooldown(self, now: datetime) -> bool:
+        return self.released is None or now - self.released < timedelta(
+            days=self.cooldown_days
+        )
+
+    def ready_on(self) -> datetime:
+        return self.released + timedelta(days=self.cooldown_days)
+
+    def releases_too_often(self, now: datetime) -> bool:
+        last_month = sorted(
+            d for d in self.recent_releases if now - d < timedelta(days=30)
+        )
+        gaps = [later - earlier for earlier, later in pairwise(last_month)]
+        return bool(gaps) and max(gaps) < timedelta(days=self.cooldown_days)
+
+
+def run(*args: str, env: dict | None = None, check: bool = True) -> str:
+    return subprocess.run(
+        args, check=check, capture_output=True, text=True, env=env
+    ).stdout
+
+
+def run_json(*args: str):
+    return json.loads(run(*args))
+
+
+def github_repo(tap: str, tap_remotes: dict[str, str]) -> str | None:
+    if tap in OFFICIAL_TAP_REPOS:
+        return OFFICIAL_TAP_REPOS[tap]
+    match = re.match(
+        r"https://github\.com/([^/]+/[^/]+?)(\.git)?/?$", tap_remotes.get(tap) or ""
+    )
+    return match.group(1) if match else None
+
+
+def recent_commits(repo: str, path: str) -> list[tuple[str, str]]:
+    # GitHub sometimes fails with HTTP 500 on long file histories, but a smaller page works.
+    for page_size in (30, 10):
+        try:
+            output = run(
+                "gh",
+                "api",
+                "-X",
+                "GET",
+                f"repos/{repo}/commits",
+                "-f",
+                f"path={path}",
+                "-f",
+                f"per_page={page_size}",
+                "--jq",
+                '.[] | [.commit.committer.date, (.commit.message | split("\\n")[0])] | @tsv',
+            )
+        except subprocess.CalledProcessError:
+            continue
+        return [line.partition("\t")[::2] for line in output.splitlines()]
+    return []
+
+
+def release_date(commits: list[tuple[str, str]], version: str) -> datetime | None:
+    if not commits:
+        return None
+    # Rebuilds and cleanups also touch the file, so the newest commit is often not the version bump.
+    upstream_version = version.split(",")[0]
+    for candidate in dict.fromkeys(
+        (version, upstream_version, re.sub(r"_\d+$", "", upstream_version))
+    ):
+        pattern = re.compile(rf"(?<![\w.]){re.escape(candidate)}(?!\w|\.\d)")
+        matching = [date for date, message in commits if pattern.search(message)]
+        if matching:
+            return datetime.fromisoformat(matching[-1])
+    return datetime.fromisoformat(commits[0][0])
+
+
+def version_bump_dates(commits: list[tuple[str, str]], name: str) -> list[datetime]:
+    pattern = re.compile(rf"^{re.escape(name)} \d")
+    return [
+        datetime.fromisoformat(date)
+        for date, message in commits
+        if pattern.match(message)
+    ]
+
+
+def load_outdated() -> list[Package]:
+    outdated = run_json("brew", "outdated", "--json=v2")
+    formula_info = {}
+    cask_info = {}
+    if outdated["formulae"]:
+        names = [f["name"] for f in outdated["formulae"]]
+        formulae = run_json("brew", "info", "--json=v2", "--formula", *names)[
+            "formulae"
+        ]
+        formula_info = {key: f for f in formulae for key in (f["name"], f["full_name"])}
+    if outdated["casks"]:
+        names = [c["name"] for c in outdated["casks"]]
+        cask_info = {
+            c["token"]: c
+            for c in run_json("brew", "info", "--json=v2", "--cask", *names)["casks"]
+        }
+
+    packages = []
+    for kind, entries, info in (
+        ("formula", outdated["formulae"], formula_info),
+        ("cask", outdated["casks"], cask_info),
+    ):
+        for entry in entries:
+            if entry["pinned"]:
+                continue
+            details = info.get(entry["name"], {})
+            packages.append(
+                Package(
+                    name=entry["name"],
+                    kind=kind,
+                    installed=entry["installed_versions"][-1],
+                    latest=entry["current_version"],
+                    tap=details.get("tap"),
+                    source_path=details.get("ruby_source_path"),
+                )
+            )
+    return packages
+
+
+def fetch_release_dates(packages: list[Package]) -> None:
+    third_party_taps = sorted(
+        {p.tap for p in packages if p.tap and p.tap not in OFFICIAL_TAP_REPOS}
+    )
+    tap_remotes = {}
+    if third_party_taps:
+        tap_remotes = {
+            t["name"]: t.get("remote")
+            for t in run_json("brew", "tap-info", "--json", *third_party_taps)
+        }
+
+    def fetch(package: Package) -> None:
+        repo = github_repo(package.tap, tap_remotes) if package.tap else None
+        if repo and package.source_path:
+            commits = recent_commits(repo, package.source_path)
+            package.released = release_date(commits, package.latest)
+            package.recent_releases = version_bump_dates(commits, package.short_name)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(fetch, packages))
+
+
+class DependencyGraph:
+    """Dependencies of every installed package, including ones a newer version adds."""
+
+    def __init__(self) -> None:
+        self.dependencies: dict[str, set[str]] = {}
+        self.aliases: dict[str, str] = {}
+        self.new_dependencies: list[Package] = []
+
+        info = run_json("brew", "info", "--json=v2", "--installed")
+        for formula in info["formulae"]:
+            self._add(formula)
+        for cask in info["casks"]:
+            self.dependencies[cask["token"]] = set(
+                cask.get("depends_on", {}).get("formula", [])
+            )
+
+        requested = set()
+        while (
+            missing := set().union(*self.dependencies.values())
+            - self.aliases.keys()
+            - requested
+        ):
+            requested |= missing
+            for formula in run_json(
+                "brew", "info", "--json=v2", "--formula", *sorted(missing)
+            )["formulae"]:
+                self._add(formula)
+                self.new_dependencies.append(self._new_dependency(formula))
+
+    def _add(self, formula: dict) -> None:
+        name = formula["name"]
+        self.dependencies[name] = set(formula["dependencies"])
+        for alias in (
+            name,
+            formula["full_name"],
+            *formula["aliases"],
+            *formula["oldnames"],
+        ):
+            self.aliases[alias] = name
+
+    @staticmethod
+    def _new_dependency(formula: dict) -> Package:
+        revision = f"_{formula['revision']}" if formula["revision"] else ""
+        return Package(
+            name=formula["name"],
+            kind="formula",
+            installed=formula["installed"][-1]["version"]
+            if formula["installed"]
+            else "new",
+            latest=formula["versions"]["stable"] + revision,
+            tap=formula["tap"],
+            source_path=formula["ruby_source_path"],
+        )
+
+    def resolve(self, name: str) -> str:
+        return self.aliases.get(name, name)
+
+    def all_dependencies(self, name: str) -> set[str]:
+        seen = set()
+        pending = list(self.dependencies.get(self.resolve(name), ()))
+        while pending:
+            dep = self.resolve(pending.pop())
+            if dep not in seen:
+                seen.add(dep)
+                pending.extend(self.dependencies.get(dep, ()))
+        return seen
+
+
+def brew_upgrade(packages: list[Package], dry_run: bool) -> None:
+    env = {**os.environ, "HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK": "1"}
+    for kind in ("formula", "cask"):
+        names = [p.name for p in packages if p.kind == kind]
+        if names:
+            command = [
+                "brew",
+                "upgrade",
+                f"--{kind}",
+                *(["--dry-run"] if dry_run else []),
+                *names,
+            ]
+            subprocess.run(command, env=env, check=False)
+
+
+def print_section(title: str, lines: list[str]) -> None:
+    if lines:
+        print(f"\n\033[1m{title} ({len(lines)})\033[0m")
+        for line in lines:
+            print(f"  {line}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--days",
+        type=int,
+        default=7,
+        help="minimum age of a release before upgrading (default: 7)",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="show what would be upgraded, change nothing",
+    )
+    parser.add_argument("--no-update", action="store_true", help="skip `brew update`")
+    args = parser.parse_args()
+
+    if not args.no_update:
+        subprocess.run(["brew", "update"], check=True)
+
+    packages = load_outdated()
+    inside_tmux = os.environ.get("TERM_PROGRAM") == "tmux"
+    skipped_tmux = [p for p in packages if inside_tmux and p.name == "tmux"]
+    packages = [p for p in packages if p not in skipped_tmux]
+    if not packages:
+        print("Everything is up to date.")
+        return
+
+    graph = DependencyGraph()
+    outdated_names = {graph.resolve(p.name) for p in packages}
+    new_dependencies = [
+        d for d in graph.new_dependencies if d.name not in outdated_names
+    ]
+    checked = packages + new_dependencies
+    for package in checked:
+        package.cooldown_days = COOLDOWN_DAYS_OVERRIDES.get(
+            package.short_name, args.days
+        )
+    print(
+        f"Checking release dates of {len(packages)} outdated packages and {len(new_dependencies)} new dependencies..."
+    )
+    fetch_release_dates(checked)
+
+    now = datetime.now(UTC)
+    too_new = {graph.resolve(p.name) for p in checked if p.in_cooldown(now)}
+    for package in packages:
+        if graph.resolve(package.name) not in too_new:
+            package.blocked_by = sorted(graph.all_dependencies(package.name) & too_new)
+
+    ready = [
+        p for p in packages if graph.resolve(p.name) not in too_new and not p.blocked_by
+    ]
+    brew_upgrade(ready, args.dry_run)
+
+    still_outdated = set() if args.dry_run else {p.name for p in load_outdated()}
+    upgraded = [p for p in ready if p.name not in still_outdated]
+    failed = [p for p in ready if p.name in still_outdated]
+
+    print_section(
+        "Would upgrade" if args.dry_run else "Upgraded",
+        [
+            f"{p.name}  {p.installed} → {p.latest}  ({p.age_days(now)} days old)"
+            for p in upgraded
+        ],
+    )
+    needed = set().union(*(graph.all_dependencies(p.name) for p in ready))
+    print_section(
+        "New dependencies pulled in",
+        [
+            f"{d.name}  {d.installed} → {d.latest}  ({d.age_days(now)} days old)"
+            for d in new_dependencies
+            if d.name in needed and d.name not in too_new
+        ],
+    )
+    print_section(
+        "Failed to upgrade", [f"{p.name}  {p.installed} → {p.latest}" for p in failed]
+    )
+    print_section(
+        "Waiting for cooldown",
+        [
+            f"{p.name}  {p.installed} → {p.latest}  ({p.age_days(now)} of {p.cooldown_days} days, "
+            f"ready on {p.ready_on().astimezone():%Y-%m-%d})"
+            + (
+                f"  \033[33mno {p.cooldown_days}-day gap between releases in the last 30 days, may never catch up\033[0m"
+                if p.releases_too_often(now)
+                else ""
+            )
+            for p in sorted(
+                (p for p in checked if p.released and p.in_cooldown(now)),
+                key=lambda p: p.released,
+            )
+        ],
+    )
+    print_section(
+        "Held back by a dependency in cooldown",
+        [
+            f"{p.name}  {p.installed} → {p.latest}  (needs {', '.join(p.blocked_by)})"
+            for p in packages
+            if p.blocked_by
+        ],
+    )
+    print_section(
+        "Unknown release date, skipped",
+        [
+            f"{p.name}  {p.installed} → {p.latest}  (tap: {p.tap})"
+            for p in checked
+            if p.released is None
+        ],
+    )
+    print_section(
+        "Skipped while inside tmux",
+        [f"{p.name}  {p.installed} → {p.latest}" for p in skipped_tmux],
+    )
+
+
+if __name__ == "__main__":
+    main()
