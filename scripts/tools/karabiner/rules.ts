@@ -1,6 +1,6 @@
 import fs from 'fs';
-import { KarabinerRules } from './types';
-import { createLeaderSubLayers, app, open, shell } from './utils';
+import type { KarabinerRules } from './types.ts';
+import { createLeaderSubLayers, app, open, shell } from './utils.ts';
 
 const rules: KarabinerRules[] = [
   ...createLeaderSubLayers({

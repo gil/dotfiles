@@ -1,18 +1,20 @@
 {
   "name": "karabiner",
   "version": "1.0.0",
-  "main": "index.js",
+  "private": true,
+  "type": "module",
   "author": "Max Stoiber <contact@mxstbr.com>",
   "license": "MIT",
+  "engines": {
+    "node": ">=22.18"
+  },
   "devDependencies": {
-    "@types/node": "^18.7.19",
-    "nodemon": "^2.0.20",
-    "prettier": "^2.7.1",
-    "tsm": "^2.2.2"
+    "@types/node": "^24.0.0",
+    "prettier": "^3.0.0"
   },
   "scripts": {
-    "build": "tsm rules.ts",
-    "watch": "nodemon --exec yarn build -e ts"
+    "build": "node rules.ts",
+    "watch": "node --watch rules.ts"
   },
-  "packageManager": "yarn@1.22.19+sha1.4ba7fc5c6e704fce2066ecbfb0b0d8976fe62447"
+  "packageManager": "pnpm@10.26.0"
 }
