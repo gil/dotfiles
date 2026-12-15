@@ -19,6 +19,7 @@ OFFICIAL_TAP_REPOS = {
     "homebrew/cask": "Homebrew/homebrew-cask",
 }
 
+
 @dataclass
 class Package:
     name: str
@@ -251,7 +252,11 @@ class DependencyGraph:
 
 
 def brew_upgrade(packages: list[Package], dry_run: bool) -> None:
-    env = {**os.environ, "HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK": "1"}
+    env = {
+        **os.environ,
+        "HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK": "1",
+        "HOMEBREW_NO_ASK": "1",
+    }
     for kind in ("formula", "cask"):
         names = [p.name for p in packages if p.kind == kind]
         if names:
