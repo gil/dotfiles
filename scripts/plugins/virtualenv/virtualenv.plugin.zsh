@@ -10,3 +10,5 @@ function virtualenv_prompt_info(){
 alias vea="deactivate &> /dev/null ; source ./.venv/bin/activate"
 alias ved="deactivate"
 alias vec="python3 -m venv .venv"
+
+export PIP_UPLOADED_PRIOR_TO=P7D

@@ -15,15 +15,13 @@ eval "$(pyenv init -)"
 cd $(pyenv root)
 git pull
 
-# Install python and update pip
+# Install python
 pyenv install --skip-existing 3.11
 pyenv global 3.11
 
-# Upgrade pip
-pip install --upgrade pip
-
 # Install packages
-pip install -U \
+uv pip install --system -U \
+  pip \
   pudb \
   neovim \
   python-lsp-server \
@@ -31,5 +29,5 @@ pip install -U \
   huggingface_hub
 
 if [[ $OSTYPE == darwin* ]]; then
-  pip install pyobjc-framework-Quartz
+  uv pip install --system pyobjc-framework-Quartz
 fi

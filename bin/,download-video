@@ -51,7 +51,7 @@ stamp="${XDG_CACHE_HOME:-$HOME/.cache}/download-video/yt-dlp-upgrade"
 mkdir -p "$(dirname "$stamp")"
 
 if [[ "$(cat "$stamp" 2>/dev/null)" != "$(date +%F)" ]]; then
-  if pip install -U "yt-dlp[default,curl-cffi]"; then
+  if uv pip install --system -U --exclude-newer-package "yt-dlp=3 days" "yt-dlp[default,curl-cffi]"; then
     date +%F >"$stamp"
   fi
 fi
