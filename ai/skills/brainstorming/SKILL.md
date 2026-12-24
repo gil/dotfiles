@@ -26,7 +26,7 @@ You MUST create a task for each of these items and complete them in order:
 2. **Ask clarifying questions** — one at a time, understand purpose/constraints/success criteria
 3. **Propose 2-3 approaches** — with trade-offs and your recommendation
 4. **Present design** — in sections scaled to their complexity, get user approval after each section
-5. **Ask workflow settings** — artifact location and commit policy (see below)
+5. **Ask workflow settings** — artifact location, commit policy and what may happen without asking (see below)
 6. **Write design doc** — save to `<artifacts>/specs/YYYY-MM-DD-<topic>-design.md`
 7. **Spec self-review** — quick inline check for placeholders, contradictions, ambiguity, scope (see below)
 8. **User reviews written spec** — ask user to review the spec file, then commit it once approved
@@ -99,11 +99,20 @@ digraph brainstorming {
 - Where existing code has problems that affect the work (e.g., a file that's grown too large, unclear boundaries, tangled responsibilities), include targeted improvements as part of the design - the way a good developer improves code they're working in.
 - Don't propose unrelated refactoring. Stay focused on what serves the current goal.
 
+**Designing for a run without the user:**
+
+Once the plan is written, sessions implement it one after another with nobody to ask. What only the user can answer has to come up here, or at the latest while planning:
+
+- Choices they would care about: settle them now. Where they don't mind, write in the spec that the implementation may choose.
+- What only they can provide or do: accounts, licences, devices, a VPN to switch off. Ask early, because the design may depend on it.
+- How each requirement is judged without them. Whatever needs their eye or a real device goes into one check at the end.
+- What earlier plans left open: look for entries that touch this work in `<artifacts>/plans/*/step-999-leftovers.md`.
+
 ## After the Design
 
 **Workflow Settings:**
 
-Once the user approves the design, ask these two questions in a single
+Once the user approves the design, ask these three questions in a single
 AskUserQuestion call. The tool lets the user type their own answer instead of
 picking an option.
 
@@ -116,6 +125,10 @@ picking an option.
    - Current branch: commit on the branch you're on (name it). Skip this
      option if HEAD is detached or already on the main branch.
    - New branch off the current one: propose a name like `feat/<topic>`
+3. **Allowed without asking**: what sessions may do on their own besides
+   committing. Whatever isn't listed here waits for the user.
+   - Nothing else (default): everything stays on this machine
+   - Push: push the branch of the commit policy after each step
 
 Resolve the answers to concrete values (real branch names, real paths).
 `<repo-name>` is the basename of `git rev-parse --show-toplevel`. The commit
@@ -152,6 +165,7 @@ branch. Don't ask again later.
 
   - **Artifacts:** `docs` (spec: `docs/specs/`, plan: `docs/plans/`)
   - **Commit policy:** new branch `feat/user-auth` off `develop`
+  - **Allowed without asking:** push `feat/user-auth` to `origin`
   ```
 
 - Don't commit yet. The commit happens after the User Review Gate.
@@ -163,6 +177,7 @@ After writing the spec document, look at it with fresh eyes:
 2. **Internal consistency:** Do any sections contradict each other? Does the architecture match the feature descriptions?
 3. **Scope check:** Is this focused enough for a single implementation plan, or does it need decomposition?
 4. **Ambiguity check:** Could any requirement be interpreted two different ways? If so, pick one and make it explicit.
+5. **Nobody to ask:** What would someone implementing this still have to ask the user? Ask it now, or write down that they may choose.
 
 Fix any issues inline. No need to re-review — just fix and move on.
 
