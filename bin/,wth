@@ -15,6 +15,14 @@ flush_dns() {
   quiet sudo killall -HUP mDNSResponder
 }
 
+restart_wifi() {
+  quiet networksetup -setairportpower en0 off
+  sleep 3
+  quiet networksetup -setairportpower en0 on
+  quiet sudo killall mDNSResponder
+  quiet sudo killall configd
+}
+
 restart_bluetooth() {
   quiet sudo killall bluetoothd
 }
@@ -44,6 +52,7 @@ sudo -v
 recreate_tmux_socket
 restart_icloud
 flush_dns
+restart_wifi
 restart_bluetooth
 restart_audio
 restart_camera
