@@ -22,9 +22,46 @@ running_within_tmux()
 }
 
 
+cd_idle_shells()
+{
+    local window=$1 dir=$2 pane cmd in_mode
+    tmux list-panes -t "$window" -F '#{pane_id} #{pane_current_command} #{pane_in_mode}' |
+        while read -r pane cmd in_mode; do
+            # The calling pane is busy running this script, but its shell reads the keys once we exit.
+            [[ "$pane" == "$TMUX_PANE" || ( "$in_mode" == 0 && "${cmd#-}" =~ ^(zsh|bash|sh)$ ) ]] || continue
+            # Leading space: zsh drops the first key sent to a pane that never had input.
+            tmux send-keys -t "$pane" " cd $(printf %q "$dir")" Enter
+        done
+}
+
+
+move_window_to_session()
+{
+    local session=$1 dir=$2 placeholder=$3 window=$4
+
+    if [ "$(tmux display-message -p -t "$window" '#S')" != "$session" ]; then
+        # Switch first: moving the last window out destroys the old session and would detach us.
+        tmux switch-client -t "=$session"
+        tmux move-window -s "$window" -t "=$session:"
+        [ -n "$placeholder" ] && tmux kill-window -t "$placeholder"
+        tmux select-window -t "$window"
+    fi
+
+    cd_idle_shells "$window" "$dir"
+}
+
+
 ## Main program
 
 [ -n "$DEBUG" ] && set -x
+
+if [ "$1" == "-m" ]; then
+    MOVE=1
+    shift
+    running_within_tmux || err "-m only works inside tmux"
+    # A popup has no window of its own, so the binding passes the caller's window in.
+    WINDOW=${TM_WINDOW:-$(tmux display-message -p '#{window_id}')}
+fi
 
 if [ -n "$1" ]; then
     [ -d "$1" ] || err "not a directory: $1"
@@ -61,13 +98,15 @@ fi
 SESSION="$(basename "$DIR" | tr '[:punct:]' '-')"
 
 if ! tmux has-session -t "=$SESSION" 2>/dev/null; then
-    tmux new-session -d -s "$SESSION" -c "$HOME/$DIR" # -n editor "$EDITOR"
+    PLACEHOLDER=$(tmux new-session -d -P -F '#{window_id}' -s "$SESSION" -c "$HOME/$DIR") # -n editor "$EDITOR"
     # tmux send-keys -t "$SESSION" $EDITOR Enter
     # tmux new-window -t "$SESSION" -c "$HOME/$DIR"
     # tmux select-window -t "$SESSION:0"
 fi
 
-if running_within_tmux; then
+if [ -n "$MOVE" ]; then
+    move_window_to_session "$SESSION" "$HOME/$DIR" "$PLACEHOLDER" "$WINDOW"
+elif running_within_tmux; then
     tmux switch-client -t "$SESSION"
 else
     tmux attach-session -t "$SESSION"
