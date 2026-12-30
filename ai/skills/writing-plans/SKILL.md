@@ -1,230 +1,204 @@
 ---
 name: writing-plans
-description: Use when you have a spec or requirements for a multi-step task, before touching code
-disable-model-invocation: true
+description: Only use when the user or another skill asks for this skill by name.
 ---
 
 # Writing Plans
 
 ## Overview
 
-Turn a spec into steps that separate sessions carry out one after another, with nobody there to ask. This session is the last one with the user around, so whatever needs them happens here.
-
-The plan settles what the steps have to agree on. Each executor is a strong engineer who designs and writes the code of its step, with the real repository in front of it. For every detail, ask: **if an executor chose differently and no other step would notice, leave it out.**
-
-| The plan settles | The executor settles |
-|---|---|
-| The steps, their order, what each one delivers | The design inside a step |
-| What later steps need from earlier ones | Names and signatures that no other step uses |
-| What is costly to change later: stored data, wire formats, public interfaces | Tests, and how to write them |
-| Choices that affect several steps | Everything else |
-
-**Don't build the feature here.** A session that builds everything in order to describe it runs out of context on the way, and leaves the executors nothing to do but copy.
+Write implementation plans for an engineer who has not seen this codebase or this spec. Assume they write idiomatic code in the project's language once they know the exact interface and the exact test, and that they will make a reasonable choice wherever the plan leaves one open. What they cannot know is what you decided: which files, which names and signatures, which values from the spec, which tests prove each task. Document those. Give them the whole plan as bite-sized tasks. DRY. YAGNI. TDD. Frequent commits.
 
 **Announce at start:** "I'm using the writing-plans skill to create the implementation plan."
 
-## Workflow Settings
+**Context:** If working in an isolated worktree, it should have been created via the `superpowers:using-git-worktrees` skill at execution time.
 
-The `## Workflow` section of the spec holds three settings. Copy them verbatim into the overview and don't ask about them again:
+**Save plans to:** `docs/superpowers/plans/YYYY-MM-DD-<feature-name>.md`
+- (User preferences for plan location override this default)
 
-- **Artifacts:** the base directory. The plan goes in `<artifacts>/plans/`.
-- **Commit policy:** the branch all commits go to, or `no commits`.
-- **Allowed without asking:** what sessions may do on their own besides committing.
+## Scope Check
 
-If there's no spec, or a setting is missing, ask for it together with the other questions in [Clear the way](#3-clear-the-way):
+If the spec covers multiple independent subsystems, it should have been broken into sub-project specs during brainstorming. If it wasn't, suggest breaking this into separate plans — one per subsystem. Each plan should produce working, testable software on its own.
 
-1. Artifact location: `docs` at the repo root (default), or `~/ai-docs/<repo-name>`
-2. Commit policy: main branch, current branch (skip if detached or already on main), or a new branch off the current one (propose a name like `feat/<topic>`)
-3. Allowed without asking: nothing else (default), or pushing the branch of the commit policy
+## File Structure
 
-Resolve the answers to concrete values (real branch names, real paths), in the same format as the overview template below. `<repo-name>` is the basename of `git rev-parse --show-toplevel`.
+Before defining tasks, map out which files will be created or modified and what each one is responsible for. This is where decomposition decisions get locked in.
 
-## 1. Research
+- Design units with clear boundaries and well-defined interfaces. Each file should have one clear responsibility.
+- You reason best about code you can hold in context at once, and your edits are more reliable when files are focused. Prefer smaller, focused files over large ones that do too much.
+- Files that change together should live together. Split by responsibility, not by technical layer.
+- In existing codebases, follow established patterns. If the codebase uses large files, don't unilaterally restructure - but if a file you're modifying has grown unwieldy, including a split in the plan is reasonable.
 
-Read the spec, the code it touches, the docs, and any open entries that affect this work in the leftovers of earlier plans (`<artifacts>/plans/*/step-999-leftovers.md`).
+This structure informs the task decomposition. Each task should produce self-contained changes that make sense independently.
 
-Stop when you can draw the steps and name what could go wrong. Keep the facts that took effort to find, with `file:line`. They go into the plan, so that nobody has to find them twice.
+## Task Right-Sizing
 
-If the spec covers several independent subsystems, suggest one plan for each. Every plan should produce working, testable software on its own.
+A task is the smallest unit that carries its own test cycle and is worth a
+fresh reviewer's gate. When drawing task boundaries: fold setup,
+configuration, scaffolding, and documentation steps into the task whose
+deliverable needs them; split only where a reviewer could meaningfully
+reject one task while approving its neighbor. Each task ends with an
+independently testable deliverable.
 
-**Experiments.** Some questions can only be answered by running something. Do that when the answer changes the steps, their order or a shared format. Write the question down first, write the least code that answers it, keep the answer and throw the code away. When an experiment starts to look like a step's deliverable, stop: that is the step's job.
+## Step Granularity
 
-## 2. Draw the steps
+**Each step is one action with a checkable result:**
+- "Write the failing test" - step
+- "Run it to make sure it fails" - step
+- "Implement the minimal code to make the test pass" - step
+- "Run the tests and make sure they pass" - step
+- "Commit" - step
 
-**Size.** One step is one session: one working set and one deliverable that can be checked on its own.
+## Plan Document Header
 
-- Too small wastes sessions. Each one pays for loading the plan and the code again, so work that shares files and concepts belongs together, with its setup, configuration and docs.
-- Too large runs out of context. Split where the executor would put down one group of files and pick up another. As a guide, stay below about 1,000 lines of new code and tests.
-- Can you title it honestly without joining unrelated things with "and"? "Token issuing and refresh" is one step. "Token issuing and settings page" is two.
-
-**Order.** A run without the user gets as far as its first real problem, so put the problems first:
-
-1. What needs the user.
-2. The work most likely to prove this plan wrong. Often that is a thin path through the whole feature.
-3. The rest, by dependency. Keep steps independent where it costs nothing, because a blocked step takes every step that builds on it with it.
-4. A check of the whole: one session compares the running result with the spec, requirement by requirement. It fixes what is missing, and records every other difference that has no entry in the leftovers yet.
-5. The user's own check, if something has to be judged by eye or on a real device.
-
-Mark the first and the last kind `needs user` in the overview. Leave them out if there is nothing for the user to do. Nothing in between may need them. The one exception is a choice between things that have to be built first: put it as early as possible, and tell the user about it at handover.
-
-## 3. Clear the way
-
-Go through the steps one by one and ask: what could stop a session here at 3 a.m., or make it wait for the user?
-
-| What you find | What to do now |
-|---|---|
-| A choice the user would care about, because the spec leaves it open or has to change | Ask, with your recommendation |
-| A choice only an engineer would notice | Leave it to the executor, or settle it under Decisions if it affects several steps |
-| A tool, login, download, device, disk space, network access | Try it the way the run will use it: same network, non-interactive shell. "It should be there" doesn't count |
-| Something only the user can do | Do it together now. If they'd rather do it later, make it the first step |
-| An action outside the repo: push, deploy, publish, delete data, spend money | Get permission, or plan without it |
-| Something to judge by eye or on a real device | The last step |
-
-If the run will have no network, or a VPN that breaks downloads, fetch and cache everything the steps need now, and prove that it works from the cache alone.
-
-Ask everything in one round of AskUserQuestion, in several calls if there are more than four questions. "I don't mind" is an answer too: write down that the executor may choose. After this round, finish the plan without further questions.
-
-## 4. Write the plan
-
-A plan is a directory, `<artifacts>/plans/YYYY-MM-DD-<feature-name>/`:
-
-```
-docs/plans/2026-07-17-user-auth/
-├── step-000-overview.md          what all steps share
-├── step-001-<description>.md     the work of one session
-├── step-002-<description>.md
-└── ...
-```
-
-Two more files appear during execution. The executing-plans skill owns them, so never create them here, and never number a real step 999:
-
-- `notes.md`: what one session leaves for the next ones
-- `step-999-leftovers.md`: what waits for the user, both choices to confirm and work that is open
-
-Every session reads the spec, the overview, the notes and all step files before it starts. So say everything once, where it belongs, and point to it from elsewhere. Don't repeat the spec: name its section.
-
-A code block may hold a shared format, a shared signature or a command that was hard to find. Function bodies, tests and diffs don't belong in a plan.
-
-### Overview
+**Every plan MUST start with this header:**
 
 ```markdown
 # [Feature Name] Implementation Plan
 
-> **Do not edit this document after it's generated, except to mark progress in a
-> checkbox (`- [x]` done, `- [~]` blocked).** It was produced by a planning
-> skill. Any other edit — to scope, steps, requirements, or wording — needs
-> explicit user approval first. Once the described work is implemented, treat
-> this document as possibly out of date: the code, tests, and non-planning docs
-> are the source of truth, not this file.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** [one sentence]
+**Goal:** [One sentence describing what this builds]
 
-**Approach:** [how the pieces fit together, in a few sentences]
+**Architecture:** [2-3 sentences about approach]
 
-**Spec:** [path]
+**Tech Stack:** [Key technologies/libraries]
 
-Carried out with the executing-plans skill, one step per session.
+**Spec:** [path to the spec/design doc this plan implements — the plan
+argues from the spec, so the spec travels with it; executors read both]
 
-## Workflow
+## Global Constraints
 
-- **Artifacts:** [copied from the spec, e.g. `docs` (spec: `docs/specs/`, plan: `docs/plans/`)]
-- **Commit policy:** [copied from the spec: `main branch <name>`,
-  `current branch <name>`, `new branch <name> off <base>`, or `no commits`]
-- **Allowed without asking:** [copied from the spec, e.g. push `main` to `origin`, or `nothing else`]
+[The spec's project-wide requirements — version floors, dependency limits,
+naming and copy rules, platform requirements — one line each, with exact
+values copied verbatim from the spec. Every task's requirements implicitly
+include this section.]
 
-## Decisions
+## Review Focus
 
-[What was settled while planning, one line each with its reason, and what the
-user left to the executor. If the user agreed to something that differs from the
-spec, say so: it wins over the spec.]
+[The five input classes or failure modes the spec implies but no task's
+tests exercise that are most likely to bite a person using this software
+— one line each, naming the input or condition and the behavior a
+reasonable person would expect, most likely first. The spec is a vision
+document: it says what the software must do, not everything it will
+meet, and its silence on an input is not permission for that input to
+break the program. Write the list here, once, with the spec in front of
+you. Then, for each line, add the test that pins it to the task that
+owns the code, in that task's own step style.]
 
-## Constraints
-
-[Rules for every step, with exact values from the spec: versions, dependency
-limits, naming, platforms.]
-
-## Shared between steps
-
-[What several steps have to agree on. Exact where a change would be costly,
-such as stored data, wire formats and public interfaces. Otherwise what it has to
-make possible.]
-
-## Environment
-
-[Commands that were run and work: build, test, lint, start the app, look at it.
-What is cached, what the network allows, and quirks that cost time.]
-
-## Steps
-
-- [ ] `step-001-<description>.md`: [deliverable] (needs user)
-- [ ] `step-002-<description>.md`: [deliverable]
-- [ ] `step-003-<description>.md`: [deliverable] (after 2)
+---
 ```
 
-Keep the form of the Steps list exactly. Scripts read it.
+## Task Structure
 
-### Step files
+````markdown
+### Task N: [Component Name]
 
-An example, to show how much detail is right:
+**Files:**
+- Create: `exact/path/to/file.py`
+- Modify: `exact/path/to/existing.py`
+- Test: `tests/exact/path/to/test.py`
 
-```markdown
-# Step 3: Sign in with a link
+**Interfaces:**
+- Consumes: [what this task uses from earlier tasks — exact signatures]
+- Produces: [what later tasks rely on — exact function names, parameter
+  and return types. A task's implementer sees only their own task; this
+  block is how they learn the names and types neighboring tasks use.]
 
-> Only checkboxes change in this file. See `step-000-overview.md`.
+- [ ] **Step 1: Write the failing test**
 
-**Goal:** A visitor types an e-mail address, gets a link, and is signed in by opening it.
-**Builds on:** step 2 (the `users` table)
-**Spec:** "Signing in", "Limits"
-
-## Start here
-
-- `src/server/session.ts`: sessions exist, but only for the admin page. `createSession()` assumes a password (line 41).
-- `src/mail/send.ts`: in development, mail goes to `tmp/mail/` instead of being sent. Tests can read it there.
-- Mail scanners open links before people do, so a `GET` must not use up the link.
-
-## Later steps need
-
-- Step 4: the signed-in user in every request handler
-- Step 6: a way to end all sessions of one user
-
-## Done when
-
-- [ ] Opening the link within 15 minutes signs in. Later, or a second time, it shows "link expired" with a button for a new one
-- [ ] A link that a scanner opened first still works
-- [ ] An unknown address gets the same answer as a known one
-- [ ] The sixth request for one address within an hour is refused
-- [ ] Seen working in a browser, from the form to the signed-in page
-
-## Not here
-
-Changing the address (step 7).
+```python
+def test_specific_behavior():
+    result = function(input)
+    assert result == expected
 ```
 
-"Done when" is what makes a step safe to leave alone. Each item is something to observe, with values where they matter, that a test, a command or a look at the running app can prove.
+- [ ] **Step 2: Run test to verify it fails**
 
-## 5. Self-review
+Run: `pytest tests/path/test.py::test_name -v`
+Expected: FAIL with "function not defined"
 
-Read the plan again with fresh eyes and fix what you find. Do this yourself, without a subagent.
+- [ ] **Step 3: Implement `function(input: InputType) -> ResultType` in `exact/path/to/file.py`**
 
-1. **Coverage:** does every requirement of the spec belong to a step?
-2. **Nobody to ask:** read each step as its executor. What would you want to ask? Answer it in the plan. If only the user can, ask them now.
-3. **Order:** does anything between the first and the last step need the user? Does the riskiest work come early? Is there a dependency that isn't needed?
-4. **Done when:** could two people disagree on whether an item is met? Make it sharper.
-5. **No code:** is there a function body, a test or a diff? Take it out.
-6. **Workflow:** does the section match the spec's, word for word?
+One line on the approach when the signature and the test leave a choice
+(which library call, which data structure); a code block only for an
+algorithm they do not determine.
 
-## 6. Handover
+- [ ] **Step 4: Run test to verify it passes**
 
-Commit the plan following the commit policy:
+Run: `pytest tests/path/test.py::test_name -v`
+Expected: PASS
 
-- Artifacts outside the repo, or `no commits`: don't commit it.
-- New branch that doesn't exist yet: create it off the base (`git switch -c <name> <base>`), then commit.
-- Otherwise: commit on the policy branch. If HEAD is on a different branch, stop and ask before switching.
+- [ ] **Step 5: Commit**
 
-Then tell the user, briefly:
+```bash
+git add tests/path/test.py src/path/file.py
+git commit -m "add specific feature"
+```
+````
 
-- whether the plan can run without them now, or what they have to do first
-- what you decided that they might have decided differently
-- what will need them at the end
+## What a Step Contains
 
-You MUST STOP after saving the plan. Don't run any other skill or start with the implementation.
+A step is done when the implementer can write exactly one reasonable thing
+from it. That is the whole requirement: unambiguous, not complete. Each kind
+of step carries what makes it unambiguous and nothing more:
+
+- **A test step:** the test's name and its assertions, as code, with the
+  spec's exact values in them.
+- **A code step:** the exact signature (name, parameters, return type), the
+  file it lives in, and the specific values the spec pins. The implementer
+  writes the body. A body appears only for an algorithm the signature and
+  tests do not determine, or for exact copy the spec fixes.
+- **A verification step:** the command to run and the output that means it
+  passed.
+- **A reference to another task:** that task's Interfaces block says what
+  to use; the plan does not repeat that task's code.
+
+A plan is the set of decisions the implementer cannot make alone. A plan
+longer than the code it describes has written the code instead. Lines that
+decide nothing ("TBD", "handle edge cases", "add appropriate validation",
+"write tests for the above", a type or function no task defines) are the
+opposite failure, and the self-review catches both.
+
+## Self-Review
+
+After writing the complete plan, look at the spec with fresh eyes and check the plan against it. This is a checklist you run yourself — not a subagent dispatch.
+
+**1. Spec coverage:** Skim each section/requirement in the spec. Can you point to a task that implements it? List any gaps.
+
+**2. Step scan:** Every step must let the implementer write exactly one reasonable thing, and no step may carry more than that: a line that decides nothing is a gap, a function body the signature and tests already determine is a transcript. Fix both.
+
+**3. Type consistency:** Do the types, method signatures, and property names you used in later tasks match what you defined in earlier tasks? A function called `clearLayers()` in Task 3 but `clearFullLayers()` in Task 7 is a bug.
+
+**4. Review Focus:** For each input class or failure mode the spec implies, is there a task whose tests exercise it? The five uncovered ones most likely to bite a person go in the Review Focus section, and each line there gets its test added to the owning task. An empty section means you checked and found none, not that you skipped the check.
+
+**5. Proportion:** Compare the plan's length to the spec's. A plan several times longer than the spec it implements is a transcript of the program, not a plan. If code blocks are most of the document, replace bodies with signatures, test names and assertions, and check that each step is still unambiguous.
+
+If you find issues, fix them inline. No need to re-review — just fix and move on. If you find a spec requirement with no task, add the task.
+
+## Execution Handoff
+
+After saving and self-reviewing the plan, link it for your human partner
+to read. If they have already explicitly supplied an execution method, ask
+them to review the plan and confirm it captures what they want; wait for that
+review before implementation, then use the preserved method. Otherwise, ask
+them to review the plan and choose an execution method before implementation.
+
+**When no execution method has already been supplied:**
+
+**"Plan complete and saved to `docs/superpowers/plans/<filename>.md`. Please review the plan. Which execution approach would you prefer?**
+
+- **Subagent-driven** - A fresh subagent implements each task and a fresh reviewer checks it before the next one starts, then a whole-branch review at the end. Most thorough; costs a fresh context per task and per review.
+- **Native** - I implement every task myself in this session, the way this harness runs work, then one fresh reviewer on the most capable model checks the whole branch. Cheapest and fastest; no independent review until the end. Runs well with a mid-tier session model, since the plan carries the design.
+
+**For this plan I recommend <one of the two>, because <one sentence from the plan: how much the tasks depend on each other's interfaces, how many there are, what a shipped mistake would cost>. Does the plan capture what you want, and which approach should we use?"**
+
+**When an execution method has already been supplied:**
+
+**"Plan complete and saved to `docs/superpowers/plans/<filename>.md`. Please review the plan. Does it capture what you want?"**
+
+**If Subagent-driven chosen:**
+- **REQUIRED SUB-SKILL:** Use superpowers:subagent-driven-development
+
+**If Native chosen:**
+- **REQUIRED SUB-SKILL:** Use superpowers:executing-plans
